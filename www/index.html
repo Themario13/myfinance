@@ -329,6 +329,7 @@ function normalize(){
   for(const d of DEFAULT_CATS){const ex=S.cats.find(c=>c.id===d.id);
     if(!ex){const oi=S.cats.findIndex(c=>c.id==="otros");if(d.type==="exp"&&oi>=0&&d.id!=="ahorro")S.cats.splice(oi,0,{...d});else S.cats.push({...d})}
     else{if(d.saving)ex.saving=true;if(d.refund)ex.refund=true;if(d.id==="salud"&&ex.name==="Salud"){ex.name=d.name;ex.icon=d.icon}}}
+  if(!S.settings.rulesReapplied){reapplyRules();S.settings.rulesReapplied=1}   // arregla reglas viejas que no casaban (ej «teleclub pobo» vs «Teleclub El Pobo»)
 }
 function load(){try{const raw=localStorage.getItem(KEY);S=raw?JSON.parse(raw):freshState()}catch(e){S=freshState()}normalize()}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}pushNative()}
@@ -362,10 +363,12 @@ const nomina=()=>S.fixed.find(f=>f.type==="inc"&&f.cat==="nomina")||S.fixed.find
 /* ============ Clasificación automática ============ */
 const STOP=new Set("tpv tpvs cajero compra tarjeta tarj pago pagos en con movil apple pay google pay recibo cargo adeudo transferencia transf a de del la el los las sl s l sa s a es www com http https visa mastercard debito credito contactless num ref fecha operacion op bizum enviado concepto".split(" "));
 function merchantKey(text){const w=norm(text).split(" ").filter(x=>x.length>2&&!STOP.has(x)&&!/^\d+$/.test(x)&&!/\d{3,}/.test(x));return w.slice(0,2).join(" ")}
+/** Una regla casa si TODAS sus palabras aparecen en el texto (aunque no seguidas): «teleclub pobo» casa con «Teleclub El Pobo». */
+const ruleHit=(key,text)=>{const t=" "+norm(text)+" ";return key.split(" ").every(w=>w&&t.includes(" "+w+" "))};
 function classify(text,type){
   const n=" "+norm(text)+" ";
   if(!n.trim())return{cat:type==="inc"?"otrosi":"otros",sure:false};
-  for(const r of S.rules){if(r.key&&n.includes(" "+r.key+" ")&&cat(r.cat).type===type)return{cat:r.cat,sure:true}}
+  for(const r of S.rules){if(r.key&&ruleHit(r.key,text)&&cat(r.cat).type===type)return{cat:r.cat,sure:true}}
   for(const f of S.fixed){if(f.match&&(f.type||"exp")===type&&n.includes(" "+norm(f.match)+" "))return{cat:f.cat,sure:true,fixedId:f.id}}
   for(const [c,words] of Object.entries(DEFAULT_RULES)){
     if(!S.cats.find(x=>x.id===c&&x.type===type))continue;
@@ -379,9 +382,11 @@ function classify(text,type){
 function learn(tx,newCat){
   const key=merchantKey(tx.note);if(!key||key.length<3)return null;
   S.rules=S.rules.filter(r=>r.key!==key);S.rules.unshift({key,cat:newCat});
-  let n=0;for(const t of S.txs){if(t!==tx&&t.type===tx.type&&(t.review||t.cat==="otros"||t.cat==="otrosi")&&(" "+norm(t.note)+" ").includes(" "+key+" ")){t.cat=newCat;t.review=false;n++}}
+  let n=0;for(const t of S.txs){if(t!==tx&&t.type===tx.type&&(t.review||t.cat==="otros"||t.cat==="otrosi")&&ruleHit(key,t.note)){t.cat=newCat;t.review=false;n++}}
   return{key,n};
 }
+/** Re-aplica tus reglas aprendidas a los movimientos aún «por revisar» u «otros» (arregla reglas viejas que no casaban). */
+function reapplyRules(){let n=0;for(const t of S.txs){if(!(t.review||t.cat==="otros"||t.cat==="otrosi"))continue;for(const r of S.rules){if(r.key&&ruleHit(r.key,t.note)&&cat(r.cat).type===(t.type||"exp")){t.cat=r.cat;t.review=false;n++;break}}}return n}
 
 /* ============ Cálculos ============ */
 const txOfMonth=ym=>S.txs.filter(t=>ymOf(t.date)===ym);
