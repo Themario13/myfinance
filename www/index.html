@@ -695,16 +695,17 @@ function renderHome(){
     const saved=monthNet(month);bad=saved<0;
     lbl=saved<0?"Este mes te pasaste":"Ahorraste este mes";big=saved<0?"−"+money0(-saved):money0(saved);
     sub=saved<0?`Gastaste ${money0(-saved)} más de lo que entró`:(goal?(saved>=goal?`🎉 Cumpliste tu objetivo de ${money0(goal)}`:`Te faltaron ${money0(goal-saved)} para tu objetivo de ${money0(goal)}`):"");
-    pct=P.spendable>0?Math.min(100,Math.max(0,P.variable/P.spendable*100)):100;
   }else{
     bad=P.canSpend<0;
     lbl=bad?"Te estás comiendo el ahorro":"Puedes gastar";
     big=bad?"−"+money0(-P.canSpend):money0(P.canSpend);
     const dl=isCur?daysLeft():daysIn(month);
     sub=bad?`El ahorro del mes baja a ${money0(Math.max(0,P.savedProj))} de ${money0(goal)}`:`≈ ${money0(P.canSpend/dl)} al día · ${dl} días${goal?" · ahorro a salvo":""}`;
-    pct=P.spendable>0?Math.min(100,Math.max(0,(P.spendable-P.canSpend)/P.spendable*100)):100;
   }
-  const ringC=bad||pct>=100?"var(--exp)":pct>=85?"var(--warn)":"var(--mint)";
+  // % gastado = sobre tus ingresos reales (cuánto de lo que entra te has gastado), no sobre lo que queda tras el ahorro
+  pct=!P.has?0:(P.income>0?Math.min(100,Math.max(0,P.exp/P.income*100)):(P.exp>0?100:0));
+  const over=P.has&&P.exp>P.income+0.005;                 // rojo solo si gastaste más de lo que entró
+  const ringC=over?"var(--exp)":pct>=85?"var(--warn)":"var(--mint)";
   // avisos (solo lo importante)
   const al=[];
   if(!S.settings.onboarded)al.push(["g","✨",`Configura tu plan en 1 minuto: nómina, fijos y ahorro. <span class="link" data-act="wizard">Empezar</span>`]);
