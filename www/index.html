@@ -428,10 +428,11 @@ function plan(ym){
   const has=income>0;
   return{...s,income,incPending,fixPending,fixTotal,goal,spendable,canSpend,savedProj,has,variable:s.exp-(fixTotal-fixPending)};
 }
-/** Lo que de verdad ahorras un mes: ingresos (contando la nómina esperada) − gastos, nunca negativo.
- *  En el mes en curso resta además los fijos que aún quedan por pagar. Robusto si falta registrar
- *  la nómina o hay un mes con un gastazo puntual. */
-function monthSaved(ym){const P=plan(ym);const v=ym<curYM()?(P.income-P.exp):(P.goal+P.canSpend);return Math.max(0,Math.round(v*100)/100)}
+/** Neto del mes: ingresos (contando la nómina esperada) − gastos. CON SIGNO: positivo = ahorras, negativo = te pasaste.
+ *  En el mes en curso resta además los fijos que aún quedan por pagar. */
+function monthNet(ym){const P=plan(ym);const v=ym<curYM()?(P.income-P.exp):(P.income-P.exp-P.fixPending);return Math.round(v*100)/100}
+/** Lo que se mete en las huchas ese mes: el neto, pero nunca negativo (un mes malo no vacía la hucha). */
+function monthSaved(ym){return Math.max(0,monthNet(ym))}
 /* ============ Motor de límites y consejos ============ */
 const ESSENTIAL=new Set(["super","transporte","salud","suministros","internet"]);
 const NOUN={ocio:["salida","salidas"],super:["compra","compras"],transporte:["repostaje","repostajes"],tools:["pago","pagos"],subs:["pago","pagos"],ropa:["compra","compras"],casa:["compra","compras"],otros:["gasto","gastos"],salud:["gasto","gastos"]};
@@ -607,22 +608,27 @@ function totalMoney(){
   for(const t of S.txs){if(t.ext||t.cash||t.settle)continue;const when=t.created!==undefined?t.created:(t.ts||0);if(!(when>B.ts&&t.date>=B.date))continue;if(t.transfer==="toCash")b-=t.amount;else if(t.transfer==="toBank")b+=t.amount;else b+=t.type==="inc"?t.amount:-t.amount}
   return{v:b,src:"manual",since:B.ts};
 }
-/** Anota solos los fijos cuyo día ya ha llegado (si no hay banco conectado). */
+/** Anota solos los fijos «Anotar solo» cuyo día ya ha pasado, desde el extracto hasta hoy (aunque no abrieras
+ *  la app ese día: así la nómina y demás entran en el saldo). Idempotente: borra lo auto y recrea solo lo no cubierto. */
 function autoFixed(){
-  // Solo los fijos con «Anotar solo» (auto) se apuntan solos. Es idempotente: borra lo auto y
-  // recrea únicamente lo que NO esté ya cubierto por cargos reales/manuales, así nunca duplica.
   S.txs=S.txs.filter(t=>t.src!=="auto");
-  const ym=curYM(),d=new Date().getDate();let n=0;
-  for(const f of S.fixed){
-    if(f.auto!==true||!(+f.amount)||!fixedDue(f,ym))continue;
-    const day=Math.min(+f.day||1,daysIn(ym));
-    if(day>d)continue;                                                               // aún no ha llegado su día
-    if(f.since&&`${ym}-${pad(day)}`<f.since)continue;
-    if(!f.ext&&S.settings.csvDate&&`${ym}-${pad(day)}`<=S.settings.csvDate)continue; // ya cubierto por el extracto
-    const realDone=S.txs.filter(t=>t.fixedId===f.id&&ymOf(t.date)===ym).reduce((a,t)=>a+t.amount,0);
-    const left=Math.round(((+f.amount)-realDone)*100)/100;
-    if(left<=0.005)continue;                                                         // ya pagado por el cargo real o a mano
-    S.txs.push({id:uid(),type:f.type||"exp",amount:left,cat:f.cat,note:f.name,date:`${ym}-${pad(day)}`,fixedId:f.id,src:"auto",ts:Date.now(),created:0,ext:!!f.ext||undefined,cash:!!f.cash||undefined});n++;
+  const today=todayISO(),curM=curYM();let n=0;
+  const bDate=(S.settings.balance&&S.settings.balance.date)||"";
+  const startM=((S.settings.csvDate||bDate||curM)).slice(0,7);     // desde el mes del extracto/saldo
+  for(let ym=startM;ym<=curM;ym=addMonths(ym,1)){
+    for(const f of S.fixed){
+      if(f.auto!==true||!(+f.amount)||!fixedDue(f,ym))continue;
+      const day=Math.min(+f.day||1,daysIn(ym)),date=`${ym}-${pad(day)}`;
+      if(date>today)continue;                                       // aún no ha llegado su día
+      if(f.since&&date<f.since)continue;
+      if(!f.ext&&S.settings.csvDate&&date<=S.settings.csvDate)continue; // ya cubierto por el extracto
+      const realDone=S.txs.filter(t=>t.fixedId===f.id&&ymOf(t.date)===ym).reduce((a,t)=>a+t.amount,0);
+      const left=Math.round(((+f.amount)-realDone)*100)/100;
+      if(left<=0.005)continue;
+      // created>0 y fecha ≥ la del saldo → cuenta en «dinero en cuenta»
+      const inBal=!bDate||date>=bDate;
+      S.txs.push({id:uid(),type:f.type||"exp",amount:left,cat:f.cat,note:f.name,date,fixedId:f.id,src:"auto",ts:Date.now(),created:inBal?Date.now():0,ext:!!f.ext||undefined,cash:!!f.cash||undefined});n++;
+    }
   }
   save();return n;
 }
@@ -686,8 +692,9 @@ function renderHome(){
   if(!P.has){
     lbl="Este mes";big=money0(-P.exp).replace("-","−");sub="Configura tu nómina para ver cuánto puedes gastar";pct=0;
   }else if(past){
-    const saved=monthSaved(month);bad=goal>0&&saved<goal;
-    lbl="Ahorraste este mes";big=money0(saved);sub=goal?(saved>=goal?`🎉 Cumpliste tu objetivo de ${money0(goal)}`:`Te faltaron ${money0(goal-saved)} para tu objetivo de ${money0(goal)}`):"";
+    const saved=monthNet(month);bad=saved<0;
+    lbl=saved<0?"Este mes te pasaste":"Ahorraste este mes";big=saved<0?"−"+money0(-saved):money0(saved);
+    sub=saved<0?`Gastaste ${money0(-saved)} más de lo que entró`:(goal?(saved>=goal?`🎉 Cumpliste tu objetivo de ${money0(goal)}`:`Te faltaron ${money0(goal-saved)} para tu objetivo de ${money0(goal)}`):"");
     pct=P.spendable>0?Math.min(100,Math.max(0,P.variable/P.spendable*100)):100;
   }else{
     bad=P.canSpend<0;
@@ -727,7 +734,7 @@ function renderHome(){
     <div class="pills">
       <div class="pill"><small>Ingresos</small><b class="num inc">${esc(money0(P.has?P.income:P.inc))}</b></div>
       <div class="pill"><small>Gastos${P.ref?" netos":""}</small><b class="num exp">${esc(money0(P.exp))}</b></div>
-      ${goal?(()=>{const proj=monthSaved(month);return `<div class="pill"><small>Ahorras este mes</small><b class="num ${proj>=goal?"inc":""}">${esc(money0(proj))}</b><small class="muted" style="font-weight:600">objetivo ${esc(money0(goal))}</small></div>`})():`<div class="pill"><small>Fijos pend.</small><b class="num">${esc(money0(P.fixPending))}</b></div>`}
+      ${goal?(()=>{const proj=monthNet(month);return `<div class="pill"><small>${past?"Ahorraste":"Ahorras"} este mes</small><b class="num ${proj<0?"exp":proj>=goal?"inc":""}">${proj<0?"−"+esc(money0(-proj)):esc(money0(proj))}</b><small class="muted" style="font-weight:600">objetivo ${esc(money0(goal))}</small></div>`})():`<div class="pill"><small>Fijos pend.</small><b class="num">${esc(money0(P.fixPending))}</b></div>`}
     </div>
   </div>
   ${isCur?safe("cierre",closingCard,""):""}
@@ -746,7 +753,7 @@ function renderHome(){
     <div class="mini" style="margin-top:5px"><span>💵 Efectivo</span><span>${cm?`<b class="num">${esc(money(cm.v))}</b> · `:""}<a class="link" data-act="cash">${cm?"Ajustar":"Añadir"}</a></span></div></div>
     <div class="note" style="margin-top:10px"><span class="link" data-act="goals">Crea tu primer objetivo de ahorro</span></div></div>`}
   ${lims.length?`<div class="card"><h2>Tus límites <a data-act="limits">Editar</a></h2>${lims.map(c=>{const v=spentCat(month,c.id),p=Math.min(100,v/c.budget*100);const col=v>c.budget?"var(--exp)":p>=85?"var(--warn)":c.color;return `<div class="lim"><div class="mini"><span>${c.icon} ${esc(c.name)}</span><span class="num"><b>${esc(money0(v))}</b> / ${esc(money0(c.budget))}</span></div><div class="bar thin"><i style="width:${p}%;background:${col}"></i></div></div>`}).join("")}</div>`:""}
-  ${T.length?`<div class="card"><h2>💡 Un consejo ${T.length>1?`<a data-act="tips">Ver ${T.length}</a>`:""}</h2>${tipHTML(T[0])}</div>`:""}
+  ${T.length?`<div class="card"><h2>💡 Un consejo ${T.length>1?`<a data-act="tips">Ver ${T.length}</a>`:""}</h2>${tipHTML(T[Math.floor(Date.now()/6048e5)%T.length])}</div>`:""}
   ${(()=>{const L=safe("prestamos",openLoans,[]);if(!L.length)return"";const tot=L.reduce((a,l)=>a+l.left,0);
     return `<div class="card"><h2>🤝 Préstamos <span class="muted" style="font-weight:600;font-size:13px">· te deben ${esc(money(tot))}</span></h2>
     ${L.map(l=>`<div style="padding:4px 0 10px;border-bottom:1px solid var(--line)"><div class="row"><div class="ic" style="background:var(--soft)">🤝</div><div class="mid tap" data-tx="${l.tx.id}"><div class="t">${esc(l.who)}</div><div class="s">Prestaste ${esc(money(l.tx.amount))} · ${esc(dayLabel(l.tx.date))}${l.tx.cash?" · 💵":""}${l.left<l.tx.amount?` · ya ${esc(money(l.tx.amount-l.left))}`:""}</div></div><div class="amt num exp">${esc(money(l.left))}</div></div>
@@ -795,7 +802,7 @@ function fixedRises(){
 function closingCard(){
   const prev=addMonths(curYM(),-1);
   if(new Date().getDate()>7||S.settings.closedSeen===prev||!txOfMonth(prev).length)return"";
-  const goal=+S.settings.saveGoal||0,saved=monthSaved(prev);
+  const goal=+S.settings.saveGoal||0,saved=monthNet(prev);
   const lims=catsOf("exp").filter(c=>+c.budget>0).map(c=>({c,v:spentCat(prev,c.id)}));
   const ok=lims.filter(l=>l.v<=l.c.budget),over=lims.filter(l=>l.v>l.c.budget).sort((a,b)=>(b.v-b.c.budget)-(a.v-a.c.budget));
   const win=goal?saved>=goal:saved>0;
@@ -896,6 +903,21 @@ function renderMovs(){
 }
 
 /* ============ Objetivos ============ */
+/** Tarjeta de resumen del año: barras verde/rojo del neto de cada mes y recuento. */
+function yearSummaryCard(){
+  const year=curYM().slice(0,4),months=[];
+  for(let i=0;i<12;i++){const ym=year+"-"+pad(i+1);if(ym>curYM())break;if(txOfMonth(ym).length)months.push({ym,net:monthNet(ym)})}
+  if(!months.length)return"";
+  const green=months.filter(m=>m.net>=0).length,red=months.length-green,net=Math.round(months.reduce((a,m)=>a+m.net,0));
+  const mx=Math.max(1,...months.map(m=>Math.abs(m.net)));
+  const W=320,H=120,mid=H/2,gap=(W-20)/months.length,bw=Math.min(24,gap-8);
+  const bars=months.map((m,i)=>{const cx=10+gap*i+gap/2,h=Math.abs(m.net)/mx*(mid-16),pos=m.net>=0,y=pos?mid-h:mid,col=pos?"#3ee6a8":"#ff6b6b";
+    return `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h,1).toFixed(1)}" rx="3" fill="${col}" opacity="${m.ym===curYM()?0.5:0.9}"/><text x="${cx.toFixed(1)}" y="${H-3}" text-anchor="middle" font-size="9" fill="#8b93a1" font-family="Inter,sans-serif">${esc(monthName(m.ym,true).replace(".","").split(" ")[0])}</text>`}).join("");
+  return `<div class="card"><h2>📅 Tu año ${year}</h2>
+   <div class="mini" style="margin-bottom:8px"><span><b class="inc">${green}</b> en verde · <b class="exp">${red}</b> en rojo</span><b class="num ${net>=0?"inc":"exp"}">${net<0?"−"+esc(money0(-net)):"+"+esc(money0(net))}</b></div>
+   <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"><line x1="10" y1="${mid}" x2="${W-10}" y2="${mid}" stroke="var(--line)" stroke-width="1"/>${bars}</svg>
+   <div class="note" style="margin-top:4px">Neto de cada mes (ingresos − gastos). Verde = ahorras, rojo = te pasas.</div></div>`;
+}
 function renderGoals(){
   const H=huchas(),act=H.list.filter(h=>!h.g.archived),arch=H.list.filter(h=>h.g.archived);
   const tot=activeGoals().reduce((a,g)=>a+(+g.monthly||0),0),free=budgetBase();
@@ -911,6 +933,7 @@ function renderGoals(){
   </div>`}).join("")}
   <button class="btn block" id="gAdd">+ Nuevo objetivo</button>
   ${H.extra>1?`<div class="note" style="margin:12px 4px">✨ Además, has ahorrado ${esc(money0(H.extra))} por encima de tus objetivos.</div>`:""}
+  ${safe("resumen año",yearSummaryCard,"")}
   ${arch.length?`<div class="card" style="margin-top:12px"><h2>Terminados</h2>${arch.map(h=>`<div class="row tap" data-goal="${h.g.id}"><div class="ic" style="background:var(--soft)">${esc(h.g.icon||"🏁")}</div><div class="mid"><div class="t">${esc(h.g.name)}</div><div class="s">${esc(new Date(h.g.start).toLocaleDateString("es-ES",{month:"short",year:"numeric"}))} – ${esc(new Date(h.g.end).toLocaleDateString("es-ES",{month:"short",year:"numeric"}))}</div></div><div class="amt num">${esc(money0(h.avail))}</div></div>`).join("")}</div>`:""}
   <div class="note" style="margin:14px 4px">Cuando compres algo para un objetivo, al anotar el gasto elige el objetivo: saldrá de su hucha y no contará como gasto del mes.</div>`;
   $("#gAdd").onclick=()=>openGoalEdit({});
