@@ -647,7 +647,10 @@ function autoFixed(){
       const day=Math.min(+f.day||1,daysIn(ym)),date=`${ym}-${pad(day)}`;
       if(date>today)continue;                                       // aún no ha llegado su día
       if(f.since&&date<f.since)continue;
-      if(!f.ext&&S.settings.csvDate&&date<=S.settings.csvDate)continue; // ya cubierto por el extracto
+      // Solo saltamos el periodo del extracto para fijos SIN «texto del banco»: esos no se pueden enlazar, así que
+      // evitamos duplicar lo que ya vino importado. Los que tienen match se controlan solos con realDone (abajo),
+      // así que se anotan en su día aunque caigan justo en la fecha de corte del extracto.
+      if(!f.ext&&!f.match&&S.settings.csvDate&&date<=S.settings.csvDate)continue;
       const realDone=S.txs.filter(t=>t.fixedId===f.id&&ymOf(t.date)===ym).reduce((a,t)=>a+t.amount,0);
       const left=Math.round(((+f.amount)-realDone)*100)/100;
       if(left<=0.005)continue;
