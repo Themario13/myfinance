@@ -343,8 +343,8 @@ function huchas(){
     for(const g of act){const part=v>=tot?+g.monthly:v*(+g.monthly)/tot;if(proj)res[g.id].month+=part;else res[g.id].saved+=part}
     if(v>tot&&!proj)extra+=v-tot;
   };
-  for(let m=first;m<cur;m=addMonths(m,1)){const x=sums(m);split(m,x.inc-x.exp,false)}
-  const P=plan(cur);split(cur,P.has?P.income-P.exp-P.fixPending:sums(cur).inc-sums(cur).exp,true);
+  for(let m=first;m<cur;m=addMonths(m,1)){split(m,monthSaved(m),false)}
+  split(cur,monthSaved(cur),true);
   for(const t of S.txs){if(t.type==="exp"&&t.goal&&res[t.goal])res[t.goal].used+=t.amount;const gr=goalRefund(t);if(gr&&res[gr])res[gr].used-=t.amount}
   const list=gs.map(g=>{const r=res[g.id];const avail=(g.archived&&g.finalSaved!=null?g.finalSaved:r.saved)-r.used;return{...r,avail,withMonth:avail+Math.max(0,r.month)}});
   return{list,extra};
@@ -428,6 +428,10 @@ function plan(ym){
   const has=income>0;
   return{...s,income,incPending,fixPending,fixTotal,goal,spendable,canSpend,savedProj,has,variable:s.exp-(fixTotal-fixPending)};
 }
+/** Lo que de verdad ahorras un mes: ingresos (contando la nómina esperada) − gastos, nunca negativo.
+ *  En el mes en curso resta además los fijos que aún quedan por pagar. Robusto si falta registrar
+ *  la nómina o hay un mes con un gastazo puntual. */
+function monthSaved(ym){const P=plan(ym);const v=ym<curYM()?(P.income-P.exp):(P.goal+P.canSpend);return Math.max(0,Math.round(v*100)/100)}
 /* ============ Motor de límites y consejos ============ */
 const ESSENTIAL=new Set(["super","transporte","salud","suministros","internet"]);
 const NOUN={ocio:["salida","salidas"],super:["compra","compras"],transporte:["repostaje","repostajes"],tools:["pago","pagos"],subs:["pago","pagos"],ropa:["compra","compras"],casa:["compra","compras"],otros:["gasto","gastos"],salud:["gasto","gastos"]};
@@ -682,7 +686,7 @@ function renderHome(){
   if(!P.has){
     lbl="Este mes";big=money0(-P.exp).replace("-","−");sub="Configura tu nómina para ver cuánto puedes gastar";pct=0;
   }else if(past){
-    const saved=P.inc-P.exp;bad=goal>0&&saved<goal;
+    const saved=monthSaved(month);bad=goal>0&&saved<goal;
     lbl="Ahorraste este mes";big=money0(saved);sub=goal?(saved>=goal?`🎉 Cumpliste tu objetivo de ${money0(goal)}`:`Te faltaron ${money0(goal-saved)} para tu objetivo de ${money0(goal)}`):"";
     pct=P.spendable>0?Math.min(100,Math.max(0,P.variable/P.spendable*100)):100;
   }else{
@@ -723,7 +727,7 @@ function renderHome(){
     <div class="pills">
       <div class="pill"><small>Ingresos</small><b class="num inc">${esc(money0(P.has?P.income:P.inc))}</b></div>
       <div class="pill"><small>Gastos${P.ref?" netos":""}</small><b class="num exp">${esc(money0(P.exp))}</b></div>
-      ${goal?(()=>{const proj=past?Math.max(0,P.inc-P.exp):Math.max(0,P.goal+P.canSpend);return `<div class="pill"><small>Ahorras este mes</small><b class="num ${proj>=goal?"inc":""}">${esc(money0(proj))}</b><small class="muted" style="font-weight:600">objetivo ${esc(money0(goal))}</small></div>`})():`<div class="pill"><small>Fijos pend.</small><b class="num">${esc(money0(P.fixPending))}</b></div>`}
+      ${goal?(()=>{const proj=monthSaved(month);return `<div class="pill"><small>Ahorras este mes</small><b class="num ${proj>=goal?"inc":""}">${esc(money0(proj))}</b><small class="muted" style="font-weight:600">objetivo ${esc(money0(goal))}</small></div>`})():`<div class="pill"><small>Fijos pend.</small><b class="num">${esc(money0(P.fixPending))}</b></div>`}
     </div>
   </div>
   ${isCur?safe("cierre",closingCard,""):""}
@@ -791,7 +795,7 @@ function fixedRises(){
 function closingCard(){
   const prev=addMonths(curYM(),-1);
   if(new Date().getDate()>7||S.settings.closedSeen===prev||!txOfMonth(prev).length)return"";
-  const x=sums(prev),goal=+S.settings.saveGoal||0,saved=x.inc-x.exp;
+  const goal=+S.settings.saveGoal||0,saved=monthSaved(prev);
   const lims=catsOf("exp").filter(c=>+c.budget>0).map(c=>({c,v:spentCat(prev,c.id)}));
   const ok=lims.filter(l=>l.v<=l.c.budget),over=lims.filter(l=>l.v>l.c.budget).sort((a,b)=>(b.v-b.c.budget)-(a.v-a.c.budget));
   const win=goal?saved>=goal:saved>0;
