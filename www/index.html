@@ -419,7 +419,7 @@ function plan(ym){
   let incPending=0,fixPending=0,fixTotal=0;
   for(const f of S.fixed){if(!fixedDue(f,ym))continue;const a=+f.amount||0;const done=fixedSum(f,ym);
     if(cat(f.cat).saving)continue;                         // los traspasos a ahorro no restan
-    if((f.type||"exp")==="inc"){incPending+=Math.max(0,a-done)}
+    if((f.type||"exp")==="inc"){if(!f.owe)incPending+=Math.max(0,a-done)}  // lo que "te pueden deber" (garaje) no es ingreso hasta que lo cobras
     else{fixTotal+=Math.max(a,done);fixPending+=Math.max(0,a-done)}}
   const income=s.inc+incPending;                  // lo que entra este mes (cobrado + por cobrar)
   const spendable=income-fixTotal-goal;           // presupuesto para el día a día
