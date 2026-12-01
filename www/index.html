@@ -167,6 +167,14 @@ textarea.in{min-height:90px;font-family:ui-monospace,monospace;font-size:12px}
 .calc{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:16px}
 .calc .mini{padding:4px 0}
 .calc .tot{border-top:1px solid var(--line);margin-top:8px;padding-top:10px;font-size:15px}
+.yrgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.yrc{aspect-ratio:1.15;border:0;border-radius:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:var(--card2);color:var(--text);cursor:pointer;padding:4px}
+.yrc small{color:var(--muted);font-size:11px;text-transform:capitalize;font-weight:600}
+.yrc b{font-size:15px;letter-spacing:-.02em}
+.yrc.g{background:rgba(62,230,168,.15)}.yrc.g b{color:var(--inc)}
+.yrc.r{background:rgba(255,107,107,.15)}.yrc.r b{color:var(--exp)}
+.yrc.empty{opacity:.3}.yrc.empty b{color:var(--muted);font-size:13px;font-weight:700}
+.yrc.cur{outline:2px solid var(--mint);outline-offset:-2px}
 </style>
 </head>
 <body>
@@ -392,7 +400,7 @@ function receivables(){
     if(f.type!=="inc"||!f.owe||(f.freq||"m")!=="m"||!(+f.amount))continue;
     const start=f.since?ymOf(f.since):addMonths(cur,-11);
     const months=[];let m=start<addMonths(cur,-11)?addMonths(cur,-11):start,guard=0;
-    while(m<=cur&&guard++<60){const left=Math.round(((+f.amount)-fixedSum(f,m))*100)/100;if(left>0.005)months.push({ym:m,left});m=addMonths(m,1)}
+    while(m<=cur&&guard++<60){const left=Math.round(((+f.amount)-oweDone(f,m))*100)/100;if(left>0.005)months.push({ym:m,left});m=addMonths(m,1)}
     if(months.length){out.push({f,months,total:Math.round(months.reduce((a,x)=>a+x.left,0)*100)/100})}
   }
   return out;
@@ -411,6 +419,8 @@ const spentCat=(ym,id)=>{const e=byCat(ym,true).find(x=>x[0]===id);return e?e[1]
 function fixedDue(f,ym){return (f.freq||"m")==="m"||+(f.month||1)===+ym.slice(5,7)}
 const fixedLinked=(f,ym)=>S.txs.filter(t=>t.fixedId===f.id&&ymOf(t.date)===ym);
 const fixedSum=(f,ym)=>fixedLinked(f,ym).reduce((a,t)=>a+t.amount,0);
+/** Lo cobrado de un ingreso «me lo deben» para un mes concreto: cuenta por oweMonth si lo lleva (cobro con retraso), si no por la fecha. */
+const oweDone=(f,ym)=>S.txs.filter(t=>t.fixedId===f.id&&t.type==="inc"&&(t.oweMonth?t.oweMonth===ym:ymOf(t.date)===ym)).reduce((a,t)=>a+t.amount,0);
 /** Pagado si lo cargado este mes llega al importe (permite pagos en varias veces, como el psicólogo). */
 function fixedPaid(f,ym){const l=fixedLinked(f,ym);if(!l.length)return null;const sum=l.reduce((a,t)=>a+t.amount,0);return(!(+f.amount)||sum>=(+f.amount)*0.9)?{amount:sum,tx:l[0]}:null}
 /** El plan del mes: lo que entra, lo fijo, el ahorro y lo que queda para gastar. */
@@ -506,6 +516,20 @@ function tips(){
     out.push({save:diff,icon:c.icon,title:`${c.name}: de ${money0(a)} a ${money0(lim)} al mes`,
       text:`${n?`${n===1?"Es <b>1 "+nn[0]:"Son unas <b>"+n+" "+nn[1]} menos</b> al mes (de media te gastas ${money0(tk)} cada vez). `:""}${top.length?`Donde más se va: ${top.join(", ")}.`:""}${c.id==="ocio"?" Truco: pon un tope por salida y paga con Bizum solo tu parte, así no adelantas dinero.":""}`});
   }
+  // AUTODIDACTA: categorías donde gastas constante y NO tienes tope -> propón crear uno (con botón)
+  const noLimit=[];
+  for(const c of catsOf("exp")){
+    if(c.saving||(+c.budget)||["hipoteca","comunidad","otros"].includes(c.id))continue;  // «otros» es cajón de sastre, no tiene sentido ponerle tope
+    const a=st.avg[c.id]||0;if(a<15||st.months<2)continue;                 // solo si hay hábito (2+ meses, 15€+/mes)
+    const sug=round5(a*0.9);if(sug<5)continue;                             // propón un pelín por debajo de tu media
+    const top=Object.entries(st.merch).filter(([k])=>k.startsWith(c.id+"|")).sort((x,y)=>y[1]-x[1]).slice(0,2).map(([k,v])=>`${esc(k.split("|")[1])} (${money0(v/months)}/mes)`);
+    noLimit.push({avg:a,save:Math.max(0,a-sug),icon:c.icon,setlimit:true,action:{cat:c.id,amount:sug},
+      title:`Ponle un tope a ${c.name}`,
+      text:`En los últimos ${st.months} meses gastas de media <b>${money0(a)}/mes</b> en ${c.name.toLowerCase()} y no tienes límite.${top.length?` Donde más: ${top.join(", ")}.`:""} Si te pones <b>${money0(sug)}</b>, apuntarías a ahorrar ${money0(a-sug)} más al mes.`});
+  }
+  noLimit.sort((a,b)=>b.avg-a.avg);
+  if(noLimit[0])noLimit[0].now=true;                                       // saca al menos una en el Inicio
+  out.push(...noLimit);
   // suscripciones y herramientas que se repiten
   const subs=Object.entries(st.merch).filter(([k])=>/^(tools|subs)\|/.test(k)).map(([k,v])=>[k.split("|")[1],v/months]).filter(x=>x[1]>=3).sort((a,b)=>b[1]-a[1]);
   const subsFixed=S.fixed.filter(f=>["tools","subs"].includes(f.cat)&&f.type!=="inc");
@@ -534,8 +558,10 @@ function tips(){
   out.sort((a,b)=>(b.now?1:0)-(a.now?1:0)||b.save-a.save);
   return out;
 }
-function tipHTML(t){return `<div class="alert ${t.now?"w":""}"><span class="e1">${t.icon}</span><div><b>${t.title}</b>${t.save>=5?` <span class="tag auto">−${money0(t.save)}/mes</span>`:""}<div class="note" style="margin-top:3px">${t.text}</div></div></div>`}
-function openTips(){const T=tips();openSheet(`<h3>💡 Cómo ahorrar más</h3>${T.length?T.map(tipHTML).join(""):`<div class="empty">Vas genial: no veo dónde recortar ahora mismo.</div>`}<button class="btn sec block" style="margin-top:14px" onclick="closeSheet()">Cerrar</button>`)}
+function tipHTML(t){return `<div class="alert ${t.setlimit?"g":t.now?"w":""}"><span class="e1">${t.icon}</span><div><b>${t.title}</b>${t.save>=5?` <span class="tag auto">−${money0(t.save)}/mes</span>`:""}<div class="note" style="margin-top:3px">${t.text}</div>${t.action?`<button class="btn sm" data-setlimit="${t.action.cat}|${t.action.amount}" style="margin-top:8px">✅ Poner límite de ${money0(t.action.amount)}</button>`:""}</div></div>`}
+/** Aplica una sugerencia de límite (botón ✅ Poner límite) estés en el Inicio o en la hoja de consejos. */
+function bindSetlimit(root){root.querySelectorAll("[data-setlimit]").forEach(b=>b.onclick=()=>{const [cid,amt]=b.dataset.setlimit.split("|");const c=cat(cid);if(!c||!c.id)return;c.budget=Math.round(+amt);save();if(document.querySelector(".sheet"))closeSheet();render();toast(`Límite de ${c.name}: ${money0(+amt)} ✓`)})}
+function openTips(){const T=tips();openSheet(`<h3>💡 Cómo ahorrar más</h3>${T.length?T.map(tipHTML).join(""):`<div class="empty">Vas genial: no veo dónde recortar ahora mismo.</div>`}<button class="btn sec block" style="margin-top:14px" onclick="closeSheet()">Cerrar</button>`,el=>bindSetlimit(el))}
 
 /** Editor de límites: reparte solo y reajusta el resto cuando tocas uno. */
 function limitsEditor(el,budget,state,onChange,stats){
@@ -737,6 +763,7 @@ function renderHome(){
       <div class="pill"><small>Gastos${P.ref?" netos":""}</small><b class="num exp">${esc(money0(P.exp))}</b></div>
       ${goal?(()=>{const proj=monthNet(month);return `<div class="pill"><small>${past?"Ahorraste":"Ahorras"} este mes</small><b class="num ${proj<0?"exp":proj>=goal?"inc":""}">${proj<0?"−"+esc(money0(-proj)):esc(money0(proj))}</b><small class="muted" style="font-weight:600">objetivo ${esc(money0(goal))}</small></div>`})():`<div class="pill"><small>Fijos pend.</small><b class="num">${esc(money0(P.fixPending))}</b></div>`}
     </div>
+    <div style="text-align:center;margin-top:12px"><a class="link" data-act="year">📅 Ver mi año (verde/rojo)</a></div>
   </div>
   ${isCur?safe("cierre",closingCard,""):""}
   ${al.length?`<div class="card"><h2>Avisos</h2>${al.map(a=>`<div class="alert ${a[0]}"><span class="e1">${a[1]}</span><div>${a[2]}</div></div>`).join("")}</div>`:""}
@@ -768,7 +795,8 @@ function renderHome(){
     </div>`})()}
   <button class="btn sec block" data-act="stats" style="margin-bottom:10px">📊 ¿En qué se me va el dinero?</button>
   ${fuelTxs().length?`<button class="btn sec block" data-act="fuel" style="margin-bottom:12px">⛽ Mi gasolina${(()=>{const F=fuelTxs();return F.length?` · último ${F[F.length-1].ppl.toFixed(3).replace(".",",")} €/L`:""})()}</button>`:""}`;
-  const collectMonth=(f,ym,settle)=>{const left=Math.round(((+f.amount)-fixedSum(f,ym))*100)/100;if(left<=0.005)return;const day=Math.min(+f.day||1,daysIn(ym));S.txs.push({id:uid(),type:"inc",amount:left,cat:f.cat,note:f.name,date:`${ym}-${pad(day)}`,fixedId:f.id,src:"manual",ts:Date.now(),created:Date.now(),cash:!settle&&f.cash||undefined,settle:settle||undefined});save();render()};
+  // Al cobrar un mes atrasado: el dinero entra HOY (en tu efectivo/saldo y cuenta en el mes actual), pero salda la deuda del mes que toca (oweMonth)
+  const collectMonth=(f,ym,settle)=>{const left=Math.round(((+f.amount)-oweDone(f,ym))*100)/100;if(left<=0.005)return;S.txs.push({id:uid(),type:"inc",amount:left,cat:f.cat,note:f.name+" ("+monthName(ym,true).replace(".","")+")",date:todayISO(),oweMonth:ym,fixedId:f.id,src:"manual",ts:Date.now(),created:Date.now(),cash:!settle&&f.cash||undefined,settle:settle||undefined});save();render()};
   const repayLoan=(loan,amount)=>{S.txs.push({id:uid(),type:"inc",amount:Math.round(amount*100)/100,cat:"devol",note:"Te devuelve "+(loan.who||"alguien"),date:todayISO(),src:"manual",ts:Date.now(),created:Date.now(),refundOf:loan.id,cash:loan.cash||undefined});save();render()};
   $("#main").querySelectorAll("[data-loanpaid]").forEach(b=>b.onclick=()=>{const l=S.txs.find(x=>x.id===b.dataset.loanpaid);const left=Math.round((l.amount-refundsOf(l.id))*100)/100;if(left>0.005){repayLoan(l,left);toast(`${l.who||"Te"} lo ha devuelto ✓`)}});
   $("#main").querySelectorAll("[data-loanpart]").forEach(b=>b.onclick=async()=>{const l=S.txs.find(x=>x.id===b.dataset.loanpart);const left=Math.round((l.amount-refundsOf(l.id))*100)/100;const a=await amountBox(`¿Cuánto te ha devuelto ${l.who||"tu amigo"}?`,left);if(a>0){repayLoan(l,Math.min(a,left));toast("Devolución anotada ✓")}});
@@ -783,10 +811,11 @@ function renderHome(){
     })});
   bindRows($("#main"));
   $("#main").querySelectorAll("[data-act]").forEach(a=>a.onclick=e=>{e.stopPropagation();const x=a.dataset.act;
-    if(x==="sync")bankSync(true);else if(x==="csv")pickCSV();else if(x==="tips")openTips();else if(x==="stats")openStats();else if(x==="fuel")openFuel();else if(x==="fijos")go("fijos");else if(x==="goal"||x==="goals")go("goals");else if(x==="closeok"){S.settings.closedSeen=addMonths(curYM(),-1);save();render()}
+    if(x==="sync")bankSync(true);else if(x==="csv")pickCSV();else if(x==="tips")openTips();else if(x==="stats")openStats();else if(x==="fuel")openFuel();else if(x==="year")openYear();else if(x==="fijos")go("fijos");else if(x==="goal"||x==="goals")go("goals");else if(x==="closeok"){S.settings.closedSeen=addMonths(curYM(),-1);save();render()}
     else if(x==="review"){filter="review";go("movs")}else if(x==="wizard")openWizard();else if(x==="balance")openBalance();else if(x==="cash")openCash();else if(x==="limits")openLimits();else go(x)});
   $("#main").querySelectorAll("[data-rise]").forEach(a=>a.onclick=()=>{const [id,ym,v]=a.dataset.rise.split("|");const f=S.fixed.find(x=>x.id===id);if(f){f.amount=Math.round(+v*100)/100;(S.settings.riseSeen=S.settings.riseSeen||[]).push(id+"|"+ym);applyAutoLimits();save();render();toast(`${f.name}: ahora ${money(f.amount)}`)}});
   $("#main").querySelectorAll("[data-rise-no]").forEach(a=>a.onclick=()=>{(S.settings.riseSeen=S.settings.riseSeen||[]).push(a.dataset.riseNo);save();render()});
+  bindSetlimit($("#main"));
 }
 /** Fijos que este mes (o el pasado) han llegado bastante más caros de lo habitual. */
 function fixedRises(){
@@ -897,28 +926,28 @@ function renderMovs(){
   const rc=S.txs.filter(t=>t.review).length;
   $("#main").innerHTML=`<input class="search" id="q" placeholder="Buscar (ej: mercadona)" value="${esc(query)}">
   <div class="chips">${[["all","Todos"],["exp","Gastos"],["inc","Ingresos"],["review",`Por revisar${rc?" ("+rc+")":""}`]].map(([k,l])=>`<button class="chip ${filter===k?"on":""}" data-f="${k}">${l}</button>`).join("")}</div>
+  ${filter==="review"&&list.length?`<button class="btn sec block" id="revAll" style="margin-bottom:10px">✓ Dar por buenas las ${list.length} de esta lista</button>`:""}
   ${list.length?Object.entries(groups).map(([d,ts])=>{const tot=ts.reduce((a,t)=>a+(t.transfer||t.cajero?0:t.type==="exp"?-t.amount:t.amount),0);return `<div class="day"><span>${esc(dayLabel(d))}</span><span class="num">${tot>0?"+":""}${esc(money(tot))}</span></div><div class="card" style="padding:4px 16px">${ts.map(txRow).join("")}</div>`}).join(""):`<div class="card empty" style="margin-top:12px">${filter==="review"?"Todo clasificado 👌":"No hay movimientos"}</div>`}`;
   const q=$("#q");q.oninput=()=>{query=q.value;const pos=q.selectionStart;renderMovs();const n=$("#q");n.focus();n.setSelectionRange(pos,pos)};
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;renderMovs()});
+  const ra=$("#revAll");if(ra)ra.onclick=async()=>{if(await confirmBox(`¿Dar por buenas ${list.length} movimientos? Se quedan con la categoría que tienen y dejan de salir en «Por revisar».`,"Sí, todas")){const ids=new Set(list.map(t=>t.id));for(const t of S.txs)if(ids.has(t.id))t.review=false;save();render();toast("Revisadas ✓")}};
   bindRows($("#main"));
 }
 
-/* ============ Objetivos ============ */
-/** Tarjeta de resumen del año: barras verde/rojo del neto de cada mes y recuento. */
-function yearSummaryCard(){
-  const year=curYM().slice(0,4),months=[];
-  for(let i=0;i<12;i++){const ym=year+"-"+pad(i+1);if(ym>curYM())break;if(txOfMonth(ym).length)months.push({ym,net:monthNet(ym)})}
-  if(!months.length)return"";
-  const green=months.filter(m=>m.net>=0).length,red=months.length-green,net=Math.round(months.reduce((a,m)=>a+m.net,0));
-  const mx=Math.max(1,...months.map(m=>Math.abs(m.net)));
-  const W=320,H=120,mid=H/2,gap=(W-20)/months.length,bw=Math.min(24,gap-8);
-  const bars=months.map((m,i)=>{const cx=10+gap*i+gap/2,h=Math.abs(m.net)/mx*(mid-16),pos=m.net>=0,y=pos?mid-h:mid,col=pos?"#3ee6a8":"#ff6b6b";
-    return `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h,1).toFixed(1)}" rx="3" fill="${col}" opacity="${m.ym===curYM()?0.5:0.9}"/><text x="${cx.toFixed(1)}" y="${H-3}" text-anchor="middle" font-size="9" fill="#8b93a1" font-family="Inter,sans-serif">${esc(monthName(m.ym,true).replace(".","").split(" ")[0])}</text>`}).join("");
-  return `<div class="card"><h2>📅 Tu año ${year}</h2>
-   <div class="mini" style="margin-bottom:8px"><span><b class="inc">${green}</b> en verde · <b class="exp">${red}</b> en rojo</span><b class="num ${net>=0?"inc":"exp"}">${net<0?"−"+esc(money0(-net)):"+"+esc(money0(net))}</b></div>
-   <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"><line x1="10" y1="${mid}" x2="${W-10}" y2="${mid}" stroke="var(--line)" stroke-width="1"/>${bars}</svg>
-   <div class="note" style="margin-top:4px">Neto de cada mes (ingresos − gastos). Verde = ahorras, rojo = te pasas.</div></div>`;
+/** Resumen del año en cuadrícula: un cuadradito por mes, verde si ahorraste, rojo si te pasaste, con la cifra dentro. */
+function openYear(){
+  const year=curYM().slice(0,4),cur=curYM(),cells=[];
+  for(let i=0;i<12;i++){const ym=year+"-"+pad(i+1);const has=txOfMonth(ym).length>0;cells.push({ym,has,net:has?monthNet(ym):0});}
+  const done=cells.filter(c=>c.has);
+  const green=done.filter(c=>c.net>=0).length,red=done.length-green,net=Math.round(done.reduce((a,c)=>a+c.net,0));
+  openSheet(`<h3>📅 Tu año ${year}</h3>
+   <div class="mini" style="margin-bottom:12px"><span><b class="inc">${green}</b> ${green===1?"mes":"meses"} en verde · <b class="exp">${red}</b> en rojo</span><b class="num ${net>=0?"inc":"exp"}" style="font-size:17px">${net<0?"−"+esc(money0(-net)):"+"+esc(money0(net))}</b></div>
+   <div class="yrgrid">${cells.map(c=>{const lbl=monthName(c.ym,true).replace(".","");if(!c.has)return `<div class="yrc empty"><small>${esc(lbl)}</small><b>—</b></div>`;const pos=c.net>=0;return `<button class="yrc ${pos?"g":"r"} ${c.ym===cur?"cur":""}" data-ym="${c.ym}"><small>${esc(lbl)}</small><b>${pos?"+":"−"}${esc(money0(Math.abs(c.net)))}</b></button>`}).join("")}</div>
+   <div class="note" style="margin-top:12px">Neto de cada mes (lo que entra − lo que gastas). 🟢 ahorraste · 🔴 te pasaste. Toca un mes para abrirlo.</div>`,el=>{
+    el.querySelectorAll("[data-ym]").forEach(b=>b.onclick=()=>{month=b.dataset.ym;closeSheet();go("home")});
+  });
 }
+/* ============ Objetivos ============ */
 function renderGoals(){
   const H=huchas(),act=H.list.filter(h=>!h.g.archived),arch=H.list.filter(h=>h.g.archived);
   const tot=activeGoals().reduce((a,g)=>a+(+g.monthly||0),0),free=budgetBase();
@@ -934,7 +963,6 @@ function renderGoals(){
   </div>`}).join("")}
   <button class="btn block" id="gAdd">+ Nuevo objetivo</button>
   ${H.extra>1?`<div class="note" style="margin:12px 4px">✨ Además, has ahorrado ${esc(money0(H.extra))} por encima de tus objetivos.</div>`:""}
-  ${safe("resumen año",yearSummaryCard,"")}
   ${arch.length?`<div class="card" style="margin-top:12px"><h2>Terminados</h2>${arch.map(h=>`<div class="row tap" data-goal="${h.g.id}"><div class="ic" style="background:var(--soft)">${esc(h.g.icon||"🏁")}</div><div class="mid"><div class="t">${esc(h.g.name)}</div><div class="s">${esc(new Date(h.g.start).toLocaleDateString("es-ES",{month:"short",year:"numeric"}))} – ${esc(new Date(h.g.end).toLocaleDateString("es-ES",{month:"short",year:"numeric"}))}</div></div><div class="amt num">${esc(money0(h.avail))}</div></div>`).join("")}</div>`:""}
   <div class="note" style="margin:14px 4px">Cuando compres algo para un objetivo, al anotar el gasto elige el objetivo: saldrá de su hucha y no contará como gasto del mes.</div>`;
   $("#gAdd").onclick=()=>openGoalEdit({});
@@ -1249,6 +1277,7 @@ function openTx(t){
    <div class="field" id="tFixRow" style="display:none"><span>📅 ¿Es el pago de un gasto fijo? <span style="font-weight:500">(se asocia a ese fijo; no se cuenta dos veces)</span></span>
      <div class="chips" style="flex-wrap:wrap"><button class="chip ${t.fixedId?"":"on"}" data-fx2="">No, es un gasto normal</button>${S.fixed.filter(f=>(f.type||"exp")==="exp").map(f=>`<button class="chip ${t.fixedId===f.id?"on":""}" data-fx2="${f.id}">${cat(f.cat).icon} ${esc(f.name)}</button>`).join("")}</div></div>
    <button class="btn block" id="tSave">${isNew?"Guardar":"Guardar cambios"}</button>
+   ${!isNew&&t.review?`<button class="btn sec block" id="tKeep" style="margin-top:8px">✓ Está bien, no revisar</button>`:""}
    ${!isNew?`<button class="btn danger block" id="tDel" style="margin-top:8px">Eliminar</button>`:""}`,el=>{
     el.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{type=b.dataset.t;if(sel&&cat(sel).type!==type)sel=null;draw(el)});
     let refId=t.refundOf||"";
@@ -1293,6 +1322,7 @@ function openTx(t){
       if(fx){const m=ymOf(el.querySelector("#tDate").value||t.date||todayISO());S.txs=S.txs.filter(y=>!(y.src==="auto"&&y.fixedId===fx&&ymOf(y.date)===m&&y.id!==id))}  // quita el auto-anotado para no duplicar
       save();closeSheet();render();if(isNew)toast(loan?`Préstamo a ${who} 🤝`:fx?`Asociado a «${S.fixed.find(f=>f.id===fx).name}» 📅`:rf?"Devolución anotada ↩":g?`Anotado en «${goalById(g).name}» 🎯`:type==="exp"?"Gasto anotado":"Ingreso anotado");else if(rf)toast("Devolución asociada ↩");else if(fx)toast("Asociado al fijo 📅");
     };
+    const keep=el.querySelector("#tKeep");if(keep)keep.onclick=()=>{const x=S.txs.find(y=>y.id===t.id);if(x)x.review=false;save();closeSheet();render();toast("Dado por bueno ✓")};
     const del=el.querySelector("#tDel");if(del)del.onclick=async()=>{closeSheet(true);if(await confirmBox("¿Eliminar este movimiento?","Eliminar")){S.txs=S.txs.filter(x=>x.id!==t.id);save();render()}};
   });
 }
