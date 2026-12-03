@@ -253,7 +253,7 @@ const DEFAULT_CATS=[
  {id:"ahorro",name:"Traspaso a ahorro",icon:"🐷",color:"#3ee6a8",type:"exp",budget:0,saving:true},
  {id:"nomina",name:"Nómina",icon:"💼",color:"#3ee6a8",type:"inc",budget:0},
  {id:"extra",name:"Extras",icon:"✨",color:"#4ade80",type:"inc",budget:0},
- {id:"devol",name:"Devoluciones de amigos",icon:"🤝",color:"#f472b6",type:"inc",budget:0,refund:true},
+ {id:"devol",name:"Devoluciones",icon:"🤝",color:"#f472b6",type:"inc",budget:0,refund:true},
  {id:"otrosi",name:"Otros ingresos",icon:"💰",color:"#a3e635",type:"inc",budget:0},
 ];
 // medias reales de tu extracto (sep-nov 2026), redondeadas
@@ -330,6 +330,7 @@ function normalize(){
     if(!ex){const oi=S.cats.findIndex(c=>c.id==="otros");if(d.type==="exp"&&oi>=0&&d.id!=="ahorro")S.cats.splice(oi,0,{...d});else S.cats.push({...d})}
     else{if(d.saving)ex.saving=true;if(d.refund)ex.refund=true;if(d.id==="salud"&&ex.name==="Salud"){ex.name=d.name;ex.icon=d.icon}}}
   if(!S.settings.rulesReapplied){reapplyRules();S.settings.rulesReapplied=1}   // arregla reglas viejas que no casaban (ej «teleclub pobo» vs «Teleclub El Pobo»)
+  {const dv=S.cats.find(c=>c.id==="devol");if(dv&&dv.name==="Devoluciones de amigos")dv.name="Devoluciones"}  // renombrada
 }
 function load(){try{const raw=localStorage.getItem(KEY);S=raw?JSON.parse(raw):freshState()}catch(e){S=freshState()}normalize()}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}pushNative()}
