@@ -1530,16 +1530,22 @@ const isCajeroC=c=>/\breint(?:egro)?\b.*cajero|\bcajero\b/.test(norm(c));
 /** Compara, por comercio, lo que hay en el banco con lo que tú tienes anotado en ese periodo. Suma por comercio,
  *  así tus 3 gastos del mismo bar cuadran aunque los apuntaras en uno solo. */
 function reconcileData(rows){
+  const r2=x=>Math.round(x*100)/100;
   const dates=rows.map(r=>r.date).sort();const from=dates[0],to=dates[dates.length-1];
-  const bank={};
-  for(const r of rows){if(r.amount>=0||isCajeroC(r.concept))continue;const k=merchantKey(r.concept)||norm(r.concept).slice(0,14);const b=bank[k]||(bank[k]={name:prettify(r.concept),bank:0,last:from});b.bank+=Math.abs(r.amount);if(r.date>b.last)b.last=r.date}
-  const app={};
-  for(const t of S.txs){if((t.type||"exp")!=="exp")continue;if(t.date<from||t.date>to)continue;if(t.transfer||t.cajero||t.settle||t.cash||t.ext||isLoan(t)||loanRepay(t))continue;const k=merchantKey(t.note)||norm(t.note||"").slice(0,14);const a=app[k]||(app[k]={name:t.note||cat(t.cat).name,app:0});a.app+=t.amount}
-  const miss=[],extra=[];let bankTot=0,appTot=0;
-  for(const k in bank){const b=bank[k].bank;bankTot+=b;const a=(app[k]&&app[k].app)||0;const gap=Math.round((b-a)*100)/100;if(gap>0.5)miss.push({key:k,name:bank[k].name,bank:Math.round(b*100)/100,app:Math.round(a*100)/100,gap,date:bank[k].last})}
-  for(const k in app){appTot+=app[k].app;if(!bank[k]&&app[k].app>0.5)extra.push({key:k,name:app[k].name,app:Math.round(app[k].app*100)/100})}
+  const bank=rows.filter(r=>r.amount<0&&!isCajeroC(r.concept)).map(r=>({name:prettify(r.concept),amt:r2(Math.abs(r.amount)),date:r.date,key:merchantKey(r.concept)||norm(r.concept).slice(0,14),used:false}));
+  const app=S.txs.filter(t=>(t.type||"exp")==="exp"&&t.date>=from&&t.date<=to&&!t.transfer&&!t.cajero&&!t.settle&&!t.cash&&!t.ext&&!isLoan(t)&&!loanRepay(t)).map(t=>({amt:r2(t.amount),date:t.date,name:t.note||cat(t.cat).name,key:merchantKey(t.note)||norm(t.note||"").slice(0,14),used:false}));
+  const bankTot=r2(bank.reduce((a,b)=>a+b.amt,0)),appTot=r2(app.reduce((a,b)=>a+b.amt,0));
+  // PASO 1: emparejar por importe (±0,02), el de fecha más cercana. Pilla los que llamas distinto («Tasca» = «Tasca Molinesa»)
+  for(const b of bank){let best=null,bd=1e15;for(const a of app){if(a.used||Math.abs(a.amt-b.amt)>0.02)continue;const dd=Math.abs(new Date(a.date)-new Date(b.date));if(dd<bd){bd=dd;best=a}}if(best){best.used=true;b.used=true}}
+  // PASO 2: lo que queda, agrupar por comercio y comparar totales (pilla tus 3 cañas apuntadas juntas)
+  const bk={},ap={};
+  for(const b of bank)if(!b.used){const o=bk[b.key]||(bk[b.key]={name:b.name,amt:0,date:from});o.amt+=b.amt;if(b.date>o.date)o.date=b.date}
+  for(const a of app)if(!a.used){const o=ap[a.key]||(ap[a.key]={name:a.name,amt:0});o.amt+=a.amt}
+  const miss=[],extra=[];
+  for(const k in bk){const a=(ap[k]&&ap[k].amt)||0;const gap=r2(bk[k].amt-a);if(gap>0.5)miss.push({key:k,name:bk[k].name,bank:r2(bk[k].amt),app:r2(a),gap,date:bk[k].date});if(ap[k])ap[k].amt=Math.max(0,a-bk[k].amt)}
+  for(const k in ap){if(ap[k].amt>0.5&&!bk[k])extra.push({key:k,name:ap[k].name,app:r2(ap[k].amt)})}
   miss.sort((a,b)=>b.gap-a.gap);extra.sort((a,b)=>b.app-a.app);
-  return{from,to,bankTot:Math.round(bankTot*100)/100,appTot:Math.round(appTot*100)/100,miss,extra};
+  return{from,to,bankTot,appTot,miss,extra};
 }
 async function reconcileCSV(file){
   try{
@@ -1561,10 +1567,11 @@ function openReconcile(d,balance){
    <div class="calc" style="margin-bottom:12px">
      <div class="mini"><span>Gastos en el banco</span><b class="num">${esc(money(d.bankTot))}</b></div>
      <div class="mini"><span>Gastos que tú tienes</span><b class="num">${esc(money(d.appTot))}</b></div>
-     <div class="mini tot"><span>Te falta por anotar</span><b class="num ${diff>0.5?"exp":"inc"}">${diff>0.5?esc(money(diff)):"nada, cuadra ✓"}</b></div>
+     <div class="mini tot"><span>El banco tiene de más</span><b class="num ${diff>0.5?"exp":"inc"}">${diff>0.5?esc(money(diff)):"nada, cuadra ✓"}</b></div>
    </div>
-   ${d.miss.length?`<div class="note" style="font-weight:700;margin:4px 0 6px">Gastos del banco que no tienes (${d.miss.length}):</div>${d.miss.map((m,i)=>`<div class="row" id="mr${i}"><div class="mid"><div class="t">${esc(m.name)}</div><div class="s">banco ${esc(money(m.bank))}${m.app?` · tú ${esc(money(m.app))} · faltan ${esc(money(m.gap))}`:""}</div></div><button class="btn sm" data-missadd="${i}">+ ${esc(money(m.gap))}</button></div>`).join("")}<button class="btn sec block" id="recAll" style="margin-top:8px">+ Añadir los ${d.miss.length} que faltan</button>`:`<div class="alert g"><span class="e1">✅</span><div><b>Todo cuadrado</b><div class="note">No hay gastos del banco que te falten por anotar.</div></div></div>`}
-   ${d.extra.length?`<div class="note" style="font-weight:700;margin:14px 0 6px">Tienes de más (el banco no lo ve · ¿efectivo o con otro nombre?):</div>${d.extra.slice(0,8).map(m=>`<div class="row"><div class="mid"><div class="t">${esc(m.name)}</div><div class="s">tú ${esc(money(m.app))}</div></div></div>`).join("")}`:""}
+   ${d.miss.length?`<div class="alert w" style="margin-bottom:10px"><span class="e1">👀</span><div><b>Repasa antes de añadir</b><div class="note">Estos los tiene el banco y no los encuentro entre los tuyos. Pero puede que ya los tengas apuntados <b>junto con otra cosa</b> (p.ej. varias consumiciones en «ocio»). Añade solo los que de verdad te falten.</div></div></div>
+   ${d.miss.map((m,i)=>`<div class="row" id="mr${i}"><div class="mid"><div class="t">${esc(m.name)}</div><div class="s">banco ${esc(money(m.bank))}${m.app?` · tú ${esc(money(m.app))}`:""} · ${esc(new Date(m.date).toLocaleDateString("es-ES",{day:"numeric",month:"short"}))}</div></div><button class="btn sm" data-missadd="${i}">+ ${esc(money(m.gap))}</button></div>`).join("")}`:`<div class="alert g"><span class="e1">✅</span><div><b>Todo cuadrado</b><div class="note">No hay gastos del banco sueltos que no encuentre entre los tuyos.</div></div></div>`}
+   ${d.extra.length?`<div class="note" style="font-weight:700;margin:14px 0 6px">Tú tienes esto y el banco no lo ve (normal si es en efectivo):</div>${d.extra.slice(0,8).map(m=>`<div class="row"><div class="mid"><div class="t">${esc(m.name)}</div><div class="s">tú ${esc(money(m.app))}</div></div></div>`).join("")}`:""}
    <button class="btn block" style="margin-top:14px" onclick="closeSheet()">Listo</button>`,el=>{
     el.querySelectorAll("[data-missadd]").forEach(b=>b.onclick=()=>{const m=d.miss[+b.dataset.missadd];if(m._done)return;addOne(m);m._done=true;b.textContent="✓";b.disabled=true;save()});
     const all=el.querySelector("#recAll");if(all)all.onclick=()=>{let n=0;d.miss.forEach(m=>{if(!m._done){addOne(m);m._done=true;n++}});save();closeSheet();render();toast(n?`${n} gastos añadidos ✓`:"Ya estaban")};
