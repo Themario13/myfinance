@@ -613,7 +613,10 @@ function openCash(){
    <div class="card" style="margin:16px 0 0;background:var(--card2)"><h2>Pasar dinero</h2><div class="note" style="margin-bottom:10px">Mover dinero entre el banco y el efectivo no cuenta como gasto, solo cambia de bolsillo.</div>
      <div class="grid2"><button class="btn sec" id="cOut">🏦→💵 Sacar del banco</button><button class="btn sec" id="cIn">💵→🏦 Meter al banco</button></div></div>`,el=>{
     const a=el.querySelector("#cAmt");setTimeout(()=>{a.focus();a.select()},300);
-    el.querySelector("#cSave").onclick=()=>{S.settings.cash={amount:parseAmt(a.value),ts:Date.now(),date:todayISO()};save();closeSheet();render();toast("Efectivo actualizado")};
+    el.querySelector("#cSave").onclick=()=>{const v=parseAmt(a.value);const old=cm?Math.round(cm.v*100)/100:v;const diff=Math.round((old-v)*100)/100;
+      S.settings.cash={amount:v,ts:Date.now(),date:todayISO()};
+      if(Math.abs(diff)>=1)S.txs.push({id:uid(),type:diff>0?"exp":"inc",amount:Math.abs(diff),cat:"otros",note:"Ajuste de efectivo",date:todayISO(),src:"manual",ts:Date.now(),created:Date.now(),ext:true,cash:true});
+      save();closeSheet();render();toast(Math.abs(diff)>=1?`Efectivo ajustado · ${diff>0?"−":"+"}${money0(Math.abs(diff))} de ajuste`:"Efectivo actualizado")};
     el.querySelector("#cOut").onclick=()=>transferCash("toCash");
     el.querySelector("#cIn").onclick=()=>transferCash("toBank");
   });
@@ -1387,7 +1390,10 @@ function openBalance(){
    <input class="amount-in num" id="bAmt" inputmode="decimal" placeholder="0,00 €" value="${tm?amtStr(Math.round(tm.v*100)/100):""}">
    <button class="btn block" id="bSave" style="margin-top:10px">Guardar saldo</button>`,el=>{
     const a=el.querySelector("#bAmt");setTimeout(()=>{a.focus();a.select()},300);
-    el.querySelector("#bSave").onclick=()=>{const v=parseAmt(a.value);S.settings.balance={amount:v,ts:Date.now(),date:todayISO()};save();closeSheet();render();toast("Saldo actualizado")};
+    el.querySelector("#bSave").onclick=()=>{const v=parseAmt(a.value);const old=tm?Math.round(tm.v*100)/100:v;const diff=Math.round((old-v)*100)/100;
+      S.settings.balance={amount:v,ts:Date.now(),date:todayISO()};
+      if(Math.abs(diff)>=1)S.txs.push({id:uid(),type:diff>0?"exp":"inc",amount:Math.abs(diff),cat:"otros",note:"Ajuste de saldo",date:todayISO(),src:"manual",ts:Date.now(),created:Date.now(),ext:true});  // la diferencia cuenta en el mes (actualiza lo que puedes gastar) pero no vuelve a mover el saldo
+      save();closeSheet();render();toast(Math.abs(diff)>=1?`Saldo ajustado · ${diff>0?"−":"+"}${money0(Math.abs(diff))} de ajuste`:"Saldo actualizado")};
   });
 }
 function openLimits(){
